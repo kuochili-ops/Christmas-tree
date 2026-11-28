@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>聖誕樹點燈秀</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;700;900&display=swap" rel="stylesheet">
+<style>
+/* VOICE: 冬夜廣場，安靜到驚喜
+   IDEA: 史特拉斯堡式市集大樹的點燈儀式
+   PICTURE: 全螢幕 WebGL 聖誕樹，數千顆 LED 由下而上點亮
+   COLOUR and TYPE: 深夜藍底、暖金燈光、聖誕紅點綴；Noto Sans TC
+   LAYOUT: 畫面即舞台，標題左上，控制列浮在底部 */
+:root{color-scheme:dark;--bg:#04060d;--ink:#f6efe1;--gold:#ffcf7a;--red:#d42a3a;--glass:rgba(10,14,26,.62)}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:16px/1.5 "Noto Sans TC",system-ui,sans-serif;overflow:hidden;touch-action:none}
+#c{position:fixed;inset:0;width:100%;height:100%;display:block}
+.top{position:fixed;left:max(16px,3vw);top:max(14px,2.5vh);pointer-events:none;text-shadow:0 2px 16px #000}
+.top h1{margin:0;font-size:clamp(24px,4.4vw,40px);line-height:1.05;font-weight:900;letter-spacing:.02em}
+.top p{margin:6px 0 0;font-size:14px;color:#d7cbb4;opacity:.85}
+#count{position:fixed;inset:0;display:grid;place-items:center;pointer-events:none;font-weight:900;font-size:clamp(110px,26vw,240px);color:var(--gold);text-shadow:0 0 40px rgba(255,190,90,.8);opacity:0;transition:opacity .25s,transform .5s;transform:scale(.8)}
+#count.on{opacity:1;transform:scale(1)}
+.bar{position:fixed;left:50%;bottom:max(12px,env(safe-area-inset-bottom));transform:translateX(-50%);width:auto;max-width:calc(100% - 20px);background:var(--glass);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid rgba(255,220,160,.16);border-radius:20px;padding:12px;display:grid;gap:10px}
+.row{display:flex;gap:8px;align-items:center}
+.modes{overflow-x:auto;scrollbar-width:none;flex:1}
+.modes::-webkit-scrollbar{display:none}
+button{font:inherit;color:var(--ink);cursor:pointer;border:0;min-height:44px;border-radius:12px}
+#light{flex:none;background:linear-gradient(180deg,#e23a48,#a8121f);font-weight:700;padding:0 20px;box-shadow:0 0 20px rgba(226,58,72,.45)}
+#light:disabled{opacity:.5;cursor:default}
+.chip{flex:none;background:rgba(255,255,255,.07);padding:0 14px;font-size:15px;border:1px solid transparent}
+.chip[aria-pressed=true]{background:rgba(255,207,122,.18);border-color:var(--gold);color:var(--gold)}
+button:focus-visible,input:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+label{display:flex;align-items:center;gap:8px;font-size:14px;color:#d7cbb4;flex:1}
+input[type=range]{flex:1;accent-color:var(--gold);height:44px}
+.bar.open{width:min(760px,calc(100% - 20px))}
+.more{display:none;gap:10px}.bar.open .more{display:grid}
+.tog{flex:1;background:rgba(255,255,255,.07);padding:0 16px;display:flex;align-items:center;justify-content:center;gap:8px;white-space:nowrap}
+.car{width:8px;height:8px;border-right:2px solid currentColor;border-bottom:2px solid currentColor;transform:rotate(-135deg) translate(-2px,-2px);transition:transform .2s}
+.bar.open .car{transform:rotate(45deg)}
+.hint{font-size:13px;color:#a99c86;text-align:center}
+@media(max-width:600px){.bar{padding:10px;border-radius:16px}.row.s{flex-wrap:wrap}.hint{display:none}.top p{font-size:13px}}
+@media(prefers-reduced-motion:reduce){#count{transition:none}}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div class="top"><h1>聖誕樹點燈秀</h1><p>按「重新點燈」開啟音樂・拖曳旋轉・滾輪或雙指縮放</p></div>
+<div id="count"></div>
+<div class="bar" id="bar">
+  <div class="row">
+    <button id="light">點燈</button>
+    <button id="tog" class="tog" aria-expanded="false" aria-controls="more">燈光設定<span class="car"></span></button>
+  </div>
+  <div class="more" id="more">
+  <div class="row modes" id="modes"></div>
+  <div class="row s">
+    <button id="mus" class="chip" aria-pressed="true">音樂 開</button>
+    <label>速度 <input id="spd" type="range" min="0.3" max="2.5" step="0.05" value="1"></label>
+    <label>亮度 <input id="bri" type="range" min="0.4" max="1.8" step="0.05" value="1"></label>
+  </div>
+  <div class="hint">按「點燈」開始倒數與音樂盒伴奏，燈光會由樹底一路亮到樹頂的星星</div>
+  </div>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+{
+const MODES=['暖光','閃爍','螺旋流水','波浪','彩虹','星爆','自動秀'];
+const $=id=>document.getElementById(id);
+const canvas=$('c');
+const renderer=new THREE.WebGLRenderer({canvas,antialias:true});
+const PR=Math.min(devicePixelRatio,2);
+renderer.setPixelRatio(PR);
+const scene=new THREE.Scene();
+scene.background=new THREE.Color(0x04060d);
+scene.fog=new THREE.FogExp2(0x04060d,0.013);
+const camera=new THREE.PerspectiveCamera(50,1,0.1,300);
+const rnd=(a=0,b=1)=>a+Math.random()*(b-a);
+const TOP=17.8,BASE=0.9,H=TOP-BASE;
+
+// tree profile: tiers that flare out at the bottom of each layer
+const R=h=>{const tier=1-((h*8.5)%1);return 5.8*Math.pow(1-h,1.05)*(0.8+0.2*tier)+0.12};
+function onTree(h,depth){const a=rnd(0,Math.PI*2),r=R(h)*depth;return[Math.cos(a)*r,BASE+h*H,Math.sin(a)*r,a]}
+
+function glowTex(spikes){
+  const s=256,cv=document.createElement('canvas');cv.width=cv.height=s;const g=cv.getContext('2d');
+  const gr=g.createRadialGradient(s/2,s/2,0,s/2,s/2,s/2);
+  gr.addColorStop(0,'rgba(255,255,240,1)');gr.addColorStop(.15,'rgba(255,220,150,.9)');gr.addColorStop(.45,'rgba(255,170,70,.25)');gr.addColorStop(1,'rgba(255,150,50,0)');
+  g.fillStyle=gr;g.fillRect(0,0,s,s);
+  if(spikes){g.globalCompositeOperation='lighter';g.translate(s/2,s/2);
+    for(let i=0;i<8;i++){g.rotate(Math.PI/4);const l=i%2?s*.3:s*.5;const lg=g.createLinearGradient(0,0,l,0);lg.addColorStop(0,'rgba(255,240,200,.9)');lg.addColorStop(1,'rgba(255,200,120,0)');g.fillStyle=lg;g.beginPath();g.moveTo(0,-4);g.lineTo(l,0);g.lineTo(0,4);g.fill()}}
+  const t=new THREE.CanvasTexture(cv);return t;
+}
+const dotTex=(()=>{const cv=document.createElement('canvas');cv.width=cv.height=64;const g=cv.getContext('2d');const gr=g.createRadialGradient(32,32,0,32,32,32);gr.addColorStop(0,'#fff');gr.addColorStop(.6,'rgba(255,255,255,.8)');gr.addColorStop(1,'rgba(255,255,255,0)');g.fillStyle=gr;g.fillRect(0,0,64,64);return new THREE.CanvasTexture(cv)})();
+
+// ---- foliage (needles as soft points)
+const NF=window.innerWidth<600?26000:44000;
+{const p=new Float32Array(NF*3),c=new Float32Array(NF*3);
+ for(let i=0;i<NF;i++){const h=1-Math.sqrt(Math.random());const d=Math.pow(Math.random(),0.3);const[x,y,z]=onTree(h,d);
+  p.set([x+rnd(-.15,.15),y+rnd(-.2,.1),z+rnd(-.15,.15)],i*3);
+  const s=Math.pow(d,3);c.set([0.04+0.42*s,0.13+0.42*s,0.05+0.08*s],i*3)}
+ const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.BufferAttribute(p,3));g.setAttribute('color',new THREE.BufferAttribute(c,3));
+ var foliageMat=new THREE.PointsMaterial({size:0.26,map:dotTex,vertexColors:true,transparent:true,alphaTest:0.35,color:0x555555});
+ scene.add(new THREE.Points(g,foliageMat));}
+// trunk
+{const t=new THREE.Mesh(new THREE.CylinderGeometry(0.3,0.5,BASE+3,10),new THREE.MeshStandardMaterial({color:0x2a1a10,roughness:1}));t.position.y=(BASE+3)/2;scene.add(t)}
+
+// ---- LED lights with show shader
+const NL=window.innerWidth<600?8500:13500;
+const U={uT:{value:0},uLit:{value:0},uMode:{value:0},uBr:{value:1},uPx:{value:PR},uFade:{value:1}};
+{const p=new Float32Array(NL*3),aH=new Float32Array(NL),aA=new Float32Array(NL),aP=new Float32Array(NL),aS=new Float32Array(NL);
+ for(let i=0;i<NL;i++){const h=1-Math.sqrt(Math.random());const[x,y,z,a]=onTree(h,rnd(.86,1.06));p.set([x,y,z],i*3);aH[i]=h;aA[i]=a;aP[i]=Math.random();aS[i]=rnd(1.4,2.6)*(Math.random()<.04?1.9:1)}
+ const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.BufferAttribute(p,3));
+ [['aH',aH],['aA',aA],['aP',aP],['aS',aS]].forEach(([n,v])=>g.setAttribute(n,new THREE.BufferAttribute(v,1)));
+ const m=new THREE.ShaderMaterial({uniforms:U,transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,
+ vertexShader:`attribute float aH,aA,aP,aS;uniform float uT,uLit,uMode,uBr,uPx,uFade;varying vec3 vC;varying float vI;
+ vec3 hsv(float h){return clamp(abs(mod(h*6.+vec3(0.,4.,2.),6.)-3.)-1.,0.,1.);}
+ void main(){vec3 warm=vec3(1.,.8,.5);vec3 c=warm;float i=1.;float t=uT;float m=uMode;
+  if(m<.5){i=.85+.15*sin(t*2.+aP*6.283);}
+  else if(m<1.5){float s=sin(t*3.+aP*60.);i=.22+1.1*pow(max(s,0.),8.);c=mix(warm,vec3(.85,.93,1.),step(.65,fract(aP*7.)));}
+  else if(m<2.5){float k=fract(aA/6.2832+aH*4.-t*.35);i=.12+1.3*smoothstep(.72,1.,k);}
+  else if(m<3.5){float k=sin(aH*16.-t*4.);i=.14+1.*smoothstep(.2,1.,k);}
+  else if(m<4.5){c=mix(hsv(fract(aH*1.4+aA/6.2832-t*.12)),vec3(1.),.18);}
+  else{float k=fract(aP*91.+floor(t*9.)*.137);i=k>.92?2.4:.16;c=mix(warm,vec3(1.),.5);}
+  float on=smoothstep(aH-.03,aH,uLit);
+  i=i*on*uBr*uFade+on*(1.-smoothstep(0.,.07,abs(uLit-aH)))*1.8;
+  vC=c;vI=i;vec4 mv=modelViewMatrix*vec4(position,1.);
+  gl_PointSize=aS*uPx*(.55+.45*min(i,1.6))*(36./-mv.z);gl_Position=projectionMatrix*mv;}`,
+ fragmentShader:`varying vec3 vC;varying float vI;void main(){float d=length(gl_PointCoord-.5)*2.;if(d>1.)discard;
+  float core=1.-smoothstep(0.,.4,d),halo=pow(1.-d,2.2)*.45;gl_FragColor=vec4(vC*vI*(core+halo)+vec3(core*core*vI*.5),1.);}`});
+ scene.add(new THREE.Points(g,m));}
+
+// ---- ornaments
+const hemi=new THREE.HemisphereLight(0x8899cc,0x221810,0.25);scene.add(hemi);
+const innerLights=[0.12,0.32,0.52,0.72].map(h=>{const l=new THREE.PointLight(0xffc070,0,11,1.6);l.position.y=BASE+h*H;scene.add(l);return l});
+const front=new THREE.PointLight(0xffd59a,0,40,1.2);front.position.set(0,9,12);scene.add(front);
+const glowMats=[];
+function instanced(geo,mat,n,place){const im=new THREE.InstancedMesh(geo,mat,n),o=new THREE.Object3D();
+ for(let i=0;i<n;i++){const h=rnd(.03,.88);const[x,y,z]=onTree(h,1.0);o.position.set(x,y-.05,z);o.lookAt(x*2,y,z*2);place&&place(o);o.updateMatrix();im.setMatrixAt(i,o.matrix)}
+ scene.add(im);return im}
+instanced(new THREE.SphereGeometry(.21,16,12),new THREE.MeshStandardMaterial({color:0xb3121f,roughness:.25,metalness:.35,emissive:0x220004}),150);
+const goldM=new THREE.MeshBasicMaterial({color:0xffd690});glowMats.push([goldM,new THREE.Color(0xffd690)]);
+instanced(new THREE.SphereGeometry(.23,16,12),goldM,80);
+const ringM=new THREE.MeshBasicMaterial({color:0xfff0d0});glowMats.push([ringM,new THREE.Color(0xfff0d0)]);
+instanced(new THREE.TorusGeometry(.36,.032,6,28),ringM,50);
+const houseM=new THREE.MeshBasicMaterial({color:0xf2e6c2});glowMats.push([houseM,new THREE.Color(0xf2e6c2)]);
+instanced(new THREE.BoxGeometry(.32,.36,.27),houseM,42);
+instanced(new THREE.ConeGeometry(.12,.34,8),new THREE.MeshStandardMaterial({color:0x6b4a2c,roughness:.9}),55,o=>o.rotateX(Math.PI/2));
+
+// ---- star
+const star=new THREE.Sprite(new THREE.SpriteMaterial({map:glowTex(true),blending:THREE.AdditiveBlending,depthWrite:false,transparent:true,opacity:0}));
+star.position.y=TOP+0.45;scene.add(star);
+
+// ---- plaza: ground, buildings, stalls, snow
+{const cv=document.createElement('canvas');cv.width=cv.height=256;const g=cv.getContext('2d');const gr=g.createRadialGradient(128,128,0,128,128,128);gr.addColorStop(0,'#6b5233');gr.addColorStop(.35,'#2a2320');gr.addColorStop(1,'#0b0c12');g.fillStyle=gr;g.fillRect(0,0,256,256);
+ var groundMat=new THREE.MeshBasicMaterial({map:new THREE.CanvasTexture(cv)});
+ const gm=new THREE.Mesh(new THREE.CircleGeometry(70,48),groundMat);gm.rotation.x=-Math.PI/2;scene.add(gm);}
+{const cv=document.createElement('canvas');cv.width=128;cv.height=256;const g=cv.getContext('2d');g.fillStyle='#14131a';g.fillRect(0,0,128,256);
+ for(let y=12;y<250;y+=26)for(let x=10;x<120;x+=22){g.fillStyle=Math.random()<.45?`hsl(${rnd(30,45)},80%,${rnd(45,65)}%)`:'#1d1c24';g.fillRect(x,y,10,15)}
+ const tex=new THREE.CanvasTexture(cv);
+ for(let i=0;i<22;i++){const a=i/22*Math.PI*2+rnd(-.05,.05),r=rnd(32,40),h=rnd(9,15),w=rnd(6,9);
+  const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,4),new THREE.MeshBasicMaterial({map:tex,color:0x9a8e80}));m.position.set(Math.cos(a)*r,h/2,Math.sin(a)*r);m.lookAt(0,h/2,0);scene.add(m);
+  const roof=new THREE.Mesh(new THREE.ConeGeometry(w*.75,4,4),new THREE.MeshBasicMaterial({color:0x0e0d12}));roof.position.set(m.position.x,h+2,m.position.z);roof.rotation.y=-a+Math.PI/4;scene.add(roof)}}
+const stallLights=[];
+{const wood=new THREE.MeshStandardMaterial({color:0x5a3a22,roughness:.9}),roofM=new THREE.MeshStandardMaterial({color:0x3a2416,roughness:1});
+ for(let i=0;i<10;i++){const a=i/10*Math.PI*2+0.3;if(Math.abs(Math.sin(a/2-Math.PI/4))<0.2)continue;
+  const g=new THREE.Group(),r=12.5;const b=new THREE.Mesh(new THREE.BoxGeometry(2.4,1.8,1.6),wood);b.position.y=.9;g.add(b);
+  const rf=new THREE.Mesh(new THREE.CylinderGeometry(0,1.8,.9,4,1),roofM);rf.position.y=2.25;rf.rotation.y=Math.PI/4;rf.scale.set(1,1,.75);g.add(rf);
+  for(let k=0;k<14;k++)stallLights.push(new THREE.Vector3(-1.25+k*2.5/13,1.82,0.85).applyAxisAngle(new THREE.Vector3(0,1,0),-a+Math.PI/2).add(new THREE.Vector3(Math.cos(a)*r,0,Math.sin(a)*r)));
+  g.position.set(Math.cos(a)*r,0,Math.sin(a)*r);g.lookAt(0,0,0);scene.add(g)}
+ const geo=new THREE.BufferGeometry().setFromPoints(stallLights);
+ scene.add(new THREE.Points(geo,new THREE.PointsMaterial({size:.22,map:dotTex,color:0xffc878,transparent:true,blending:THREE.AdditiveBlending,depthWrite:false})));}
+const NS=1400,snowPos=new Float32Array(NS*3);
+for(let i=0;i<NS;i++)snowPos.set([rnd(-25,25),rnd(0,30),rnd(-25,25)],i*3);
+const snowGeo=new THREE.BufferGeometry();snowGeo.setAttribute('position',new THREE.BufferAttribute(snowPos,3));
+scene.add(new THREE.Points(snowGeo,new THREE.PointsMaterial({size:.09,map:dotTex,color:0xdde6ff,transparent:true,opacity:.75,depthWrite:false})));
+
+// ---- camera orbit
+let th=0.1,ph=1.5,dist=innerWidth<innerHeight?19:24,auto=true,lastTouch=0;const ptr=new Map();let pinch=0;
+canvas.addEventListener('pointerdown',e=>{canvas.setPointerCapture(e.pointerId);ptr.set(e.pointerId,[e.clientX,e.clientY]);auto=false;lastTouch=performance.now()});
+canvas.addEventListener('pointermove',e=>{if(!ptr.has(e.pointerId))return;const[px,py]=ptr.get(e.pointerId);ptr.set(e.pointerId,[e.clientX,e.clientY]);
+ if(ptr.size===2){const[a,b]=[...ptr.values()];const d=Math.hypot(a[0]-b[0],a[1]-b[1]);if(pinch)dist=Math.min(46,Math.max(12,dist*pinch/d));pinch=d}
+ else{th-=(e.clientX-px)*0.006;ph=Math.min(1.68,Math.max(0.6,ph-(e.clientY-py)*0.004))}lastTouch=performance.now()});
+const up=e=>{ptr.delete(e.pointerId);pinch=0};canvas.addEventListener('pointerup',up);canvas.addEventListener('pointercancel',up);
+canvas.addEventListener('wheel',e=>{e.preventDefault();dist=Math.min(46,Math.max(12,dist*(1+e.deltaY*0.001)))},{passive:false});
+
+// ---- UI + show state
+let mode=6,showMode=0,showT=0,speed=1,lit=0,phase='idle',phaseT=0,fade=1,tShader=0;
+$('modes').innerHTML=MODES.map((m,i)=>`<button class="chip" data-i="${i}" aria-pressed="${i===mode}">${m}</button>`).join('');
+$('modes').addEventListener('click',e=>{const b=e.target.closest('.chip');if(!b)return;mode=+b.dataset.i;showT=0;
+ document.querySelectorAll('.chip').forEach(c=>c.setAttribute('aria-pressed',c===b))});
+$('spd').oninput=e=>speed=+e.target.value;$('bri').oninput=e=>U.uBr.value=+e.target.value;
+
+// ---- music box (Web Audio): Silent Night + Jingle Bells, public-domain carols
+let ac=null,master=null,musicOn=true,playing=false,songI=0,noteI=0,nextT=0,lastN=0;
+const midi=n=>{const m=n.match(/([A-G])(#?)(\d)/);return 12*(+m[3]+1)+{C:0,D:2,E:4,F:5,G:7,A:9,B:11}[m[1]]+(m[2]?1:0)};
+const hz=n=>440*Math.pow(2,(midi(n)-69)/12);
+const ROOT={C:'C3',F:'F2',G:'G2',D:'D3'};
+function song(mel,chords,unit,bar){const notes=[];let t=0;mel.trim().split(/\s+/).forEach(x=>{const[n,d]=x.split(':');notes.push([t,n,+d*unit]);t+=+d*unit});
+ chords.split('').forEach((c,i)=>notes.push([i*bar*unit,'*'+c,bar*unit]));notes.sort((a,b)=>a[0]-b[0]);return{notes,len:t+unit*4}}
+const SONGS=[
+ song('G4:3 A4:1 G4:2 E4:6 G4:3 A4:1 G4:2 E4:6 D5:4 D5:2 B4:6 C5:4 C5:2 G4:6 A4:4 A4:2 C5:3 B4:1 A4:2 G4:3 A4:1 G4:2 E4:6 A4:4 A4:2 C5:3 B4:1 A4:2 G4:3 A4:1 G4:2 E4:6 D5:4 D5:2 F5:3 D5:1 B4:2 C5:6 E5:6 C5:3 G4:1 E4:2 G4:3 F4:1 D4:2 C4:12','CCCCGGCCFFCCFFCCGGCCCGCC',0.27,6),
+ song('E5:1 E5:1 E5:2 E5:1 E5:1 E5:2 E5:1 G5:1 C5:1.5 D5:0.5 E5:4 F5:1 F5:1 F5:1.5 F5:0.5 F5:1 E5:1 E5:1 E5:0.5 E5:0.5 E5:1 D5:1 D5:1 E5:1 D5:2 G5:2 E5:1 E5:1 E5:2 E5:1 E5:1 E5:2 E5:1 G5:1 C5:1.5 D5:0.5 E5:4 F5:1 F5:1 F5:1.5 F5:0.5 F5:1 E5:1 E5:1 E5:0.5 E5:0.5 G5:1 G5:1 F5:1 D5:1 C5:4','CCCCFCDGCCCCFCGC',0.3,4)];
+function initAudio(){try{if(navigator.audioSession)navigator.audioSession.type='playback'}catch(e){}
+ if(ac){ac.resume();return}
+ try{ac=new (window.AudioContext||window.webkitAudioContext)()}catch(e){return}
+ master=ac.createGain();master.gain.value=0.5;const dry=ac.createGain();dry.gain.value=0.8;
+ const rev=ac.createConvolver(),L=ac.sampleRate*2.8,ir=ac.createBuffer(2,L,ac.sampleRate);
+ for(let ch=0;ch<2;ch++){const d=ir.getChannelData(ch);for(let i=0;i<L;i++)d[i]=(Math.random()*2-1)*Math.pow(1-i/L,3)}
+ rev.buffer=ir;const wet=ac.createGain();wet.gain.value=0.45;
+ master.connect(dry).connect(ac.destination);master.connect(rev).connect(wet).connect(ac.destination);
+ try{const b=ac.createBuffer(1,1,22050),src=ac.createBufferSource();src.buffer=b;src.connect(ac.destination);src.start(0)}catch(e){}
+ ac.resume();setInterval(schedule,80)}
+canvas.addEventListener('pointerdown',()=>{if(musicOn&&!ac){initAudio();startMusic()}},{once:true});
+function tone(t,f,vol,decay,partials,type){partials.forEach(([mul,g])=>{const o=ac.createOscillator(),e=ac.createGain();o.type=type||'sine';o.frequency.value=f*mul;
+ e.gain.setValueAtTime(0,t);e.gain.linearRampToValueAtTime(vol*g,t+0.006);e.gain.exponentialRampToValueAtTime(0.0001,t+decay);o.connect(e).connect(master);o.start(t);o.stop(t+decay+0.05)})}
+const box=(t,n,v=0.22)=>tone(t,hz(n),v,1.8,[[1,1],[2,.35],[3.01,.12],[5.4,.05]]);
+const bass=(t,c,d)=>{const r=ROOT[c];tone(t,hz(r),0.12,Math.max(1.2,d),[[1,1],[2,.25]],'triangle');tone(t+d/2,hz(r)*1.5,0.06,1,[[1,1]],'triangle')};
+function schedule(){if(!ac||!playing||!musicOn)return;
+ while(nextT<ac.currentTime+0.3){const S=SONGS[songI],ev=S.notes[noteI];
+  if(!ev){lastN=Math.max(lastN+S.len,ac.currentTime+0.5);songI=(songI+1)%SONGS.length;noteI=0;nextT=lastN;continue}
+  const t=lastN+ev[0];if(t>ac.currentTime+0.3)break;
+  if(t<ac.currentTime-0.05){noteI++;nextT=t;continue}
+  if(ev[1][0]==='*')bass(t,ev[1][1],ev[2]);else box(t,ev[1]);noteI++;nextT=t}}
+function startMusic(){if(!ac||playing)return;playing=true;songI=0;noteI=0;lastN=ac.currentTime+0.4;nextT=lastN}
+function chime(n){if(!ac||!musicOn)return;const t=ac.currentTime;box(t,n,0.3);box(t,n.replace(/\d/,d=>+d+1),0.12)}
+function sweep(){if(!ac||!musicOn)return;const t=ac.currentTime,sc=['C5','E5','G5','C6','E6','G6','C7'];
+ for(let i=0;i<20;i++)box(t+i*0.17,sc[i%7].replace(/\d/,d=>Math.min(7,+d+(i>13?1:0))),0.09)}
+$('mus').onclick=e=>{musicOn=(!ac||!playing)?true:!musicOn;e.target.setAttribute('aria-pressed',musicOn);e.target.textContent=musicOn?'音樂 開':'音樂 關';
+ if(musicOn){initAudio();startMusic()}
+ if(master)master.gain.setTargetAtTime(musicOn?0.5:0,ac.currentTime,0.1)};
+const cnt=$('count');let lastCount=0;
+function startLighting(){starPop=0;phase='count';phaseT=0;lit=0;$('light').disabled=true;$('light').textContent='倒數中…'}
+$('tog').onclick=()=>{const o=$('bar').classList.toggle('open');$('tog').setAttribute('aria-expanded',o)};
+$('light').onclick=()=>{if(musicOn)initAudio();playing=false;startLighting()};
+
+function resize(){const w=innerWidth,h=innerHeight;renderer.setSize(w,h,false);camera.aspect=w/h;camera.fov=w<h?62:48;camera.updateProjectionMatrix()}
+addEventListener('resize',resize);resize();
+
+const clock=new THREE.Clock();let starPop=0;
+function frame(){
+ const dt=Math.min(clock.getDelta(),0.05),now=performance.now();
+ if(!auto&&now-lastTouch>6000)auto=true;if(auto)th+=dt*0.06;
+ tShader+=dt*speed;U.uT.value=tShader;
+ // ceremony
+ if(phase==='count'){phaseT+=dt;const n=3-Math.floor(phaseT);
+  if(n>0){cnt.textContent=n;cnt.classList.add('on');if(n!==lastCount){lastCount=n;chime(['G4','G4','C5'][3-n])}}else{cnt.classList.remove('on');phase='rise';phaseT=0;lastCount=0;sweep();setTimeout(()=>{if(musicOn)startMusic()},1500)}}
+ else if(phase==='rise'){phaseT+=dt;lit=Math.min(1.12,phaseT/3.6*1.12);if(lit>=1.0&&starPop===0)starPop=1;if(lit>=1.12){phase='done';$('light').disabled=false;$('light').textContent='重新點燈'}}
+ U.uLit.value=lit;
+ // auto show cycles modes 0-5 with a soft dip between
+ let m=mode;
+ if(mode===6){showT+=dt;if(showT>8){showT=0;showMode=(showMode+1)%6}m=showMode;const k=Math.min(showT,8-showT);fade=Math.min(1,0.35+k*1.3)}else fade=1;
+ U.uMode.value=m;U.uFade.value=fade;
+ const g=Math.min(1,lit);
+ foliageMat.color.setScalar(0.22+0.78*g*(0.85+0.15*Math.sin(tShader*2)));
+ glowMats.forEach(([mt,c])=>mt.color.copy(c).multiplyScalar(0.08+0.92*g));
+ innerLights.forEach((l,i)=>l.intensity=(lit>[0.12,0.32,0.52,0.72][i]?2.2:0)*U.uBr.value);
+ front.intensity=g*0.9*U.uBr.value;
+ groundMat.color.setScalar(0.25+0.75*g);
+ if(starPop>0){starPop=Math.min(starPop+dt,3)}
+ const pop=starPop>0?1+Math.max(0,1.6-starPop)*1.8:0;
+ star.material.opacity=starPop>0?1:0;const sw=(3.2+0.25*Math.sin(now*0.004))*pop;star.scale.set(sw,sw,1);star.material.rotation=now*0.0002;
+ // snow
+ for(let i=0;i<NS;i++){let y=snowPos[i*3+1]-dt*(0.6+(i%7)*0.08);if(y<0)y=30;snowPos[i*3+1]=y;snowPos[i*3]+=Math.sin(now*0.0005+i)*dt*0.15}
+ snowGeo.attributes.position.needsUpdate=true;
+ camera.position.set(Math.sin(th)*Math.sin(ph)*dist,5+Math.cos(ph)*dist,Math.cos(th)*Math.sin(ph)*dist);
+ camera.lookAt(0,9.6,0);
+ renderer.render(scene,camera);requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+setTimeout(startLighting,900);
+}
+</script>
+</body>
+</html>
